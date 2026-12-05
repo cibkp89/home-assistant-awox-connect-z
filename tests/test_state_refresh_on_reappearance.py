@@ -81,8 +81,8 @@ class ReappearanceRefreshTests(unittest.IsolatedAsyncioTestCase):
         await self.settle(entity)
         self.assertTrue(entity._attr_is_on)
 
-    async def test_failed_lookup_falls_back_to_on(self):
-        entity, published = self.entity()
+    async def test_failed_lookup_keeps_display_and_unknown_state(self):
+        entity, _ = self.entity()
 
         async def status():
             raise TimeoutError("lamp did not answer")
@@ -90,8 +90,8 @@ class ReappearanceRefreshTests(unittest.IsolatedAsyncioTestCase):
         entity._executor.async_initial_status = status
         self.power_cycle(entity, 60)
         await self.settle(entity)
-        self.assertTrue(entity._attr_is_on)
-        self.assertTrue(published[-1])
+        # No guessed default: the next status advertisement corrects it.
+        self.assertFalse(entity._attr_is_on)
         self.assertFalse(entity._manager.state.known)
 
     async def test_short_dropout_is_not_a_power_cycle(self):

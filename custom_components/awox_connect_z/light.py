@@ -272,25 +272,23 @@ class AwoxConnectZLight(LightEntity, RestoreEntity):
 
         A lamp that was gone for a while most likely lost its power, so the
         planner state from before is no longer trustworthy. Ask the lamp for
-        its real state. If that fails, assume it is lit: wall-switched lamps
-        normally come back on.
+        its real state. If that fails, the next status advertisement corrects
+        the display.
         """
         if self._entity_unloading or self._executor.busy or self._request_waiters:
             return
         self._manager.set_state(PlannerState(known=False, is_on=None, effect=None))
-        self._async_schedule_state_refresh(assume_on_if_unknown=True)
+        self._async_schedule_state_refresh()
 
     @callback
-    def _async_schedule_state_refresh(
-        self, *, assume_on_if_unknown: bool = False
-    ) -> None:
+    def _async_schedule_state_refresh(self) -> None:
         """Start one background status lookup unless one is already running."""
         if self._entity_unloading or self.hass is None:
             return
         task = self._state_refresh_task
         if task is not None and not task.done():
             return
-        coro = self._async_refresh_state(assume_on_if_unknown=assume_on_if_unknown)
+        coro = self._async_refresh_state()
         create = getattr(self.hass, "async_create_background_task", None)
         if create is not None:
             self._state_refresh_task = create(
@@ -299,8 +297,8 @@ class AwoxConnectZLight(LightEntity, RestoreEntity):
         else:
             self._state_refresh_task = self.hass.async_create_task(coro)
 
-    async def _async_refresh_state(self, *, assume_on_if_unknown: bool) -> None:
-        """Read the lamp's state once, falling back to on after a power cycle."""
+    async def _async_refresh_state(self) -> None:
+        """Read the lamp's state once; keep the current display on failure."""
         async with self._initial_status_lock:
             if self._entity_unloading or self._manager.state.known:
                 return
@@ -317,9 +315,6 @@ class AwoxConnectZLight(LightEntity, RestoreEntity):
                 return
             if state is not None:
                 self._async_apply_status_1911(state)
-            elif assume_on_if_unknown:
-                self._attr_is_on = True
-                self.async_write_ha_state()
 
     @callback
     def _async_connection_changed(self) -> None:
