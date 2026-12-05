@@ -5,6 +5,7 @@ import sys
 
 root = Path(__file__).resolve().parent
 suites = (
+    "test_active_scan_cadence.py",
     "test_discovery_matchers.py",
     "test_status_confirmation.py",
     "test_effect_power_finalizer.py",
