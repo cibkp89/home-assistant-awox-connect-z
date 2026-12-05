@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import suppress
+import logging
+import time
 from typing import Any
 
 from homeassistant.components.light import (
@@ -47,6 +49,12 @@ from .const import (
     MIN_COMMAND_INTERVAL_MS,
     NATIVE_EFFECTS,
 )
+
+_LOGGER = logging.getLogger(__name__)
+
+# A lamp must have been gone at least this long before its return counts as a
+# power cycle (wall switch). Shorter gaps are Bluetooth reception dropouts.
+REAPPEARANCE_MIN_ABSENCE_SECONDS = 20.0
 
 
 def device_is_white_only(device: dict[str, Any]) -> bool:
@@ -153,6 +161,9 @@ class AwoxConnectZLight(LightEntity, RestoreEntity):
         self._last_ble_connected = client.connected
         self._request_waiters: dict[int, asyncio.Future[None]] = {}
         self._initial_status_lock = asyncio.Lock()
+        self._was_available = False
+        self._unavailable_since: float | None = None
+        self._state_refresh_task: asyncio.Task[None] | None = None
 
         self._attr_unique_id = self._mac.replace(":", "").lower()
         self._attr_is_on = False
@@ -228,12 +239,87 @@ class AwoxConnectZLight(LightEntity, RestoreEntity):
         if self._client.advertisement_state is not None:
             self._async_apply_advertisement_state(self._client.advertisement_state)
 
+        self._was_available = self._client.available
+        if self._was_available and not self._manager.state.known:
+            # After a restart or reload the restored state may be stale; ask
+            # the lamp once instead of waiting for the first user command.
+            self._async_schedule_state_refresh()
+
     @callback
     def _async_availability_changed(self, available: bool) -> None:
         self._last_ble_connected = self._client.connected
+        now = time.monotonic()
+        if not available and self._was_available:
+            self._unavailable_since = now
+        reappeared = (
+            available
+            and not self._was_available
+            and self._unavailable_since is not None
+            and now - self._unavailable_since >= REAPPEARANCE_MIN_ABSENCE_SECONDS
+        )
+        if available:
+            self._unavailable_since = None
+        self._was_available = available
+        if reappeared:
+            self._async_lamp_reappeared()
         if self._executor.busy and available:
             return
         self.async_write_ha_state()
+
+    @callback
+    def _async_lamp_reappeared(self) -> None:
+        """Handle a lamp that became visible again, usually at a wall switch.
+
+        A lamp that was gone for a while most likely lost its power, so the
+        planner state from before is no longer trustworthy. Ask the lamp for
+        its real state. If that fails, assume it is lit: wall-switched lamps
+        normally come back on.
+        """
+        if self._entity_unloading or self._executor.busy or self._request_waiters:
+            return
+        self._manager.set_state(PlannerState(known=False, is_on=None, effect=None))
+        self._async_schedule_state_refresh(assume_on_if_unknown=True)
+
+    @callback
+    def _async_schedule_state_refresh(
+        self, *, assume_on_if_unknown: bool = False
+    ) -> None:
+        """Start one background status lookup unless one is already running."""
+        if self._entity_unloading or self.hass is None:
+            return
+        task = self._state_refresh_task
+        if task is not None and not task.done():
+            return
+        coro = self._async_refresh_state(assume_on_if_unknown=assume_on_if_unknown)
+        create = getattr(self.hass, "async_create_background_task", None)
+        if create is not None:
+            self._state_refresh_task = create(
+                coro, f"AwoX Connect.Z state refresh {self._mac}"
+            )
+        else:
+            self._state_refresh_task = self.hass.async_create_task(coro)
+
+    async def _async_refresh_state(self, *, assume_on_if_unknown: bool) -> None:
+        """Read the lamp's state once, falling back to on after a power cycle."""
+        async with self._initial_status_lock:
+            if self._entity_unloading or self._manager.state.known:
+                return
+            state = None
+            try:
+                state = await self._executor.async_initial_status()
+            except asyncio.CancelledError:
+                raise
+            except Exception as err:  # noqa: BLE001 - best effort, never fatal
+                _LOGGER.debug(
+                    "AwoX Connect.Z %s: state refresh failed: %s", self._mac, err
+                )
+            if self._entity_unloading or self._executor.busy:
+                return
+            if state is not None:
+                self._async_apply_status_1911(state)
+            elif assume_on_if_unknown:
+                self._attr_is_on = True
+                self.async_write_ha_state()
 
     @callback
     def _async_connection_changed(self) -> None:
@@ -395,6 +481,10 @@ class AwoxConnectZLight(LightEntity, RestoreEntity):
     def _async_cancel_command_worker(self) -> None:
         self._entity_unloading = True
         self._manager.clear_pending()
+
+        refresh = self._state_refresh_task
+        if refresh is not None and not refresh.done():
+            refresh.cancel()
 
         task = self._command_worker
         if task is not None and not task.done():
