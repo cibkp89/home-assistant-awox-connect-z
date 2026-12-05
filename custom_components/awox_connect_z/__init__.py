@@ -40,6 +40,7 @@ from .const import (
     DOMAIN,
 )
 from .protocol import is_valid_device_mesh_id
+from .scanning import active_scan_cadence_kwargs
 from .mesh import async_attach, async_detach
 
 PLATFORMS = [Platform.LIGHT, Platform.SENSOR]
@@ -275,6 +276,9 @@ async def async_setup_entry(
                 # RestoreEntity already handles startup state. Avoid treating an old
                 # cached advertisement as a fresh hardware confirmation.
                 register_kwargs["replay"] = replay_type.DISABLED
+            register_kwargs.update(
+                active_scan_cadence_kwargs(bluetooth.async_register_callback)
+            )
 
             unregister_advertisement = bluetooth.async_register_callback(
                 hass,
