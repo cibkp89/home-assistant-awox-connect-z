@@ -42,6 +42,7 @@ suites = (
     "test_mesh_deep_review.py",
     "test_mesh_learning_five.py",
     "test_active_scan_cadence.py",
+    "test_mesh_path_availability.py",
 )
 for name in suites:
     result = subprocess.run([sys.executable, str(root / name)], check=False)

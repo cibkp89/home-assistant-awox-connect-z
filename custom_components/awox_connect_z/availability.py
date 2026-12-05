@@ -26,7 +26,11 @@ class AvailabilityState:
 
     @staticmethod
     def is_available(status: str | None) -> bool:
-        return status in ("connected", "visible", "recently_connected", "mesh_connected", "mesh_available")
+        # "mesh_available" only means a learned route and a reachable gateway
+        # exist; it says nothing about whether the target lamp has power. A
+        # wall-switched lamp would otherwise show as available while off. The
+        # route is still used for commands to lamps that are available.
+        return status in ("connected", "visible", "recently_connected", "mesh_connected")
 
     @staticmethod
     def combine_status(direct: str | None, mesh: str | None) -> str | None:
