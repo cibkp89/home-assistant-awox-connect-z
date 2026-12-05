@@ -9,6 +9,14 @@
         32
       ],
       "connectable": true
+    },
+    {
+      "manufacturer_id": 352,
+      "manufacturer_data_start": [
+        151,
+        32
+      ],
+      "connectable": true
     }
   ],
   "codeowners": [
