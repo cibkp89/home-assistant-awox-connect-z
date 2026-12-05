@@ -5,7 +5,6 @@ import sys
 
 root = Path(__file__).resolve().parent
 suites = (
-    "test_active_scan_cadence.py",
     "test_discovery_matchers.py",
     "test_status_confirmation.py",
     "test_effect_power_finalizer.py",
@@ -41,6 +40,7 @@ suites = (
     "test_mesh_parallel.py",
     "test_mesh_deep_review.py",
     "test_mesh_learning_five.py",
+    "test_active_scan_cadence.py",
 )
 for name in suites:
     result = subprocess.run([sys.executable, str(root / name)], check=False)
