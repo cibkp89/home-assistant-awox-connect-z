@@ -135,6 +135,25 @@ class ReappearanceRefreshTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(asyncio.CancelledError):
             await entity._state_refresh_task
 
+    async def test_startup_refresh_waits_before_connecting(self):
+        entity, _ = self.entity(known_off=False)
+        calls = []
+
+        async def status():
+            calls.append(1)
+            return lamp_state(on=True)
+
+        entity._executor.async_initial_status = status
+        entity._async_schedule_state_refresh(delay=0.05)
+        await asyncio.sleep(0.01)
+        self.assertEqual(calls, [])
+        await self.settle(entity)
+        self.assertEqual(calls, [1])
+        self.assertTrue(entity._attr_is_on)
+
+    def test_startup_delay_gives_proxies_time_to_reconnect(self):
+        self.assertGreaterEqual(light_module.STARTUP_REFRESH_DELAY_SECONDS, 10.0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

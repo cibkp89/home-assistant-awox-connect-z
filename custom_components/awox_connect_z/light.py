@@ -55,6 +55,9 @@ _LOGGER = logging.getLogger(__name__)
 # A lamp must have been gone at least this long before its return counts as a
 # power cycle (wall switch). Shorter gaps are Bluetooth reception dropouts.
 REAPPEARANCE_MIN_ABSENCE_SECONDS = 20.0
+# Right after a restart the Bluetooth proxies may not have reconnected yet,
+# so the startup state read waits briefly before it tries a connection.
+STARTUP_REFRESH_DELAY_SECONDS = 20.0
 
 
 def device_is_white_only(device: dict[str, Any]) -> bool:
@@ -243,7 +246,7 @@ class AwoxConnectZLight(LightEntity, RestoreEntity):
         if self._was_available and not self._manager.state.known:
             # After a restart or reload the restored state may be stale; ask
             # the lamp once instead of waiting for the first user command.
-            self._async_schedule_state_refresh()
+            self._async_schedule_state_refresh(delay=STARTUP_REFRESH_DELAY_SECONDS)
 
     @callback
     def _async_availability_changed(self, available: bool) -> None:
@@ -281,14 +284,14 @@ class AwoxConnectZLight(LightEntity, RestoreEntity):
         self._async_schedule_state_refresh()
 
     @callback
-    def _async_schedule_state_refresh(self) -> None:
+    def _async_schedule_state_refresh(self, *, delay: float = 0.0) -> None:
         """Start one background status lookup unless one is already running."""
         if self._entity_unloading or self.hass is None:
             return
         task = self._state_refresh_task
         if task is not None and not task.done():
             return
-        coro = self._async_refresh_state()
+        coro = self._async_refresh_state(delay=delay)
         create = getattr(self.hass, "async_create_background_task", None)
         if create is not None:
             self._state_refresh_task = create(
@@ -297,8 +300,10 @@ class AwoxConnectZLight(LightEntity, RestoreEntity):
         else:
             self._state_refresh_task = self.hass.async_create_task(coro)
 
-    async def _async_refresh_state(self) -> None:
+    async def _async_refresh_state(self, *, delay: float = 0.0) -> None:
         """Read the lamp's state once; keep the current display on failure."""
+        if delay > 0:
+            await asyncio.sleep(delay)
         async with self._initial_status_lock:
             if self._entity_unloading or self._manager.state.known:
                 return
